@@ -29,10 +29,46 @@ sig
      if a or b is out of range. *)
   val union : t -> int -> int -> t
 
+  (* Like `union`, but also reports whether a merge actually happened (false
+     if a and b were already connected). Raises Subscript if out of range. *)
+  val unionD : t -> int -> int -> bool * t
+
   (* `connected uf a b` is true iff a and b are in the same set, with uf
      threaded back (path-compressed). Raises Subscript if out of range. *)
   val connected : t -> int -> int -> bool * t
 
   (* Number of disjoint sets currently present. *)
   val count : t -> int
+
+  (* Total number of elements (the n passed to `make`). *)
+  val length : t -> int
+
+  (* `size uf x` is the number of elements in x's set. Raises Subscript if x
+     is out of range. (Distinct from rank, which is only a height bound.) *)
+  val size : t -> int -> int * t
+
+  (* `componentOf uf x` lists every element in x's set, ascending. Raises
+     Subscript if out of range. *)
+  val componentOf : t -> int -> int list * t
+
+  (* All disjoint sets as lists of members; both the outer list (by smallest
+     member) and each inner list are ascending. *)
+  val components : t -> int list list * t
+end
+
+(* A generic, persistent union-find over an arbitrary ordered element type,
+   backed by an immutable balanced map (no in-place mutation, fully functional).
+   Useful when keys are not a dense 0..n-1 range. *)
+signature UNIONFIND_FN =
+sig
+  type elem
+  type t
+
+  val empty     : t                          (* no elements yet *)
+  val add       : t -> elem -> t             (* ensure elem is present (singleton) *)
+  val find      : t -> elem -> elem          (* representative; raises Subscript if absent *)
+  val union     : t -> elem -> elem -> t     (* merge (adds missing elems) *)
+  val connected : t -> elem -> elem -> bool  (* same set? (absent => false) *)
+  val count     : t -> int                   (* number of disjoint sets *)
+  val members   : t -> elem -> elem list     (* elements of elem's set *)
 end

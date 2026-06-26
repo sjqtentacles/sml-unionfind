@@ -6,6 +6,17 @@ structure UnionfindTests =
 struct
   open Harness
 
+  (* A generic instance over int keys for the functor tests. *)
+  structure IntUF = UnionFindFn (struct
+                                   type ord_key = int
+                                   val compare = Int.compare
+                                 end)
+
+  structure StrUF = UnionFindFn (struct
+                                   type ord_key = string
+                                   val compare = String.compare
+                                 end)
+
   (* find's representative, discarding the threaded structure. *)
   fun rep uf x = #1 (Unionfind.find uf x)
 
@@ -75,6 +86,144 @@ struct
       val () = section "edge cases"
       val () = checkInt "make 1 has one set" (1, Unionfind.count (Unionfind.make 1))
       val () = checkInt "make 0 has zero sets" (0, Unionfind.count (Unionfind.make 0))
+
+      (* ----------------------------------------------------------------- *)
+      val () = section "length / size"
+      val sz = Unionfind.make 6
+      val () = checkInt "length is n" (6, Unionfind.length sz)
+      val sz = Unionfind.union sz 0 1
+      val sz = Unionfind.union sz 1 2
+      val () = checkInt "size of {0,1,2}" (3, #1 (Unionfind.size sz 0))
+      val () = checkInt "size of singleton" (1, #1 (Unionfind.size sz 5))
+      val () = checkInt "size agrees across members"
+                 (3, #1 (Unionfind.size sz 2))
+      val () = checkRaises "size out of range raises"
+                 (fn () => Unionfind.size sz 99)
+
+      (* ----------------------------------------------------------------- *)
+      val () = section "unionD reports merges"
+      val ud = Unionfind.make 4
+      val (m1, ud) = Unionfind.unionD ud 0 1
+      val () = checkBool "first union merges" (true, m1)
+      val (m2, ud) = Unionfind.unionD ud 0 1
+      val () = checkBool "redundant union does not merge" (false, m2)
+      val (m3, ud) = Unionfind.unionD ud 1 1
+      val () = checkBool "self union does not merge" (false, m3)
+      val (m4, ud) = Unionfind.unionD ud 2 3
+      val () = checkBool "disjoint union merges" (true, m4)
+      val () = checkInt "unionD keeps count correct" (2, Unionfind.count ud)
+
+      (* ----------------------------------------------------------------- *)
+      val () = section "componentOf / components"
+      val cu = Unionfind.make 6
+      val cu = Unionfind.union cu 0 2
+      val cu = Unionfind.union cu 2 4         (* {0,2,4} *)
+      val cu = Unionfind.union cu 1 3         (* {1,3} *)
+      val () = checkIntList "componentOf 4 ascending" ([0,2,4], #1 (Unionfind.componentOf cu 4))
+      val () = checkIntList "componentOf 3" ([1,3], #1 (Unionfind.componentOf cu 3))
+      val () = checkIntList "componentOf singleton" ([5], #1 (Unionfind.componentOf cu 5))
+      val (groups, _) = Unionfind.components cu
+      val () = checkInt "components count" (3, List.length groups)
+      val () = checkBool "components include {0,2,4}"
+                 (true, List.exists (fn g => g = [0,2,4]) groups)
+      val () = checkBool "components include {1,3}"
+                 (true, List.exists (fn g => g = [1,3]) groups)
+      val () = checkBool "components include {5}"
+                 (true, List.exists (fn g => g = [5]) groups)
+      val () = checkBool "components partition all elements"
+                 (true, List.foldl (fn (g, acc) => acc + List.length g) 0 groups = 6)
+
+      (* ----------------------------------------------------------------- *)
+      val () = section "exception paths"
+      val () = checkRaises "make negative raises Size" (fn () => Unionfind.make ~1)
+      val () = checkRaises "find out of range raises"
+                 (fn () => Unionfind.find (Unionfind.make 3) 5)
+      val () = checkRaises "union out of range raises"
+                 (fn () => Unionfind.union (Unionfind.make 3) 0 7)
+
+      (* ----------------------------------------------------------------- *)
+      val () = section "randomized connectivity oracle"
+      (* A deterministic LCG drives a sequence of unions; a brute-force
+         reference (transitive closure via repeated relaxation) must agree with
+         the union-find on every pair. *)
+      val () =
+        let
+          val n = 30
+          val seedRef = ref 1
+          fun nextRand () =
+            let val s = (!seedRef * 75 + 74) mod 65537
+            in seedRef := s; s end
+          fun randUpTo k = nextRand () mod k
+
+          val edges = List.tabulate (40, fn _ => (randUpTo n, randUpTo n))
+
+          val uf = List.foldl (fn ((a, b), acc) => Unionfind.union acc a b)
+                              (Unionfind.make n) edges
+
+          val adj = Array.array (n * n, false)
+          fun setAdj (a, b) = (Array.update (adj, a * n + b, true);
+                               Array.update (adj, b * n + a, true);
+                               Array.update (adj, a * n + a, true);
+                               Array.update (adj, b * n + b, true))
+          val () = List.app setAdj edges
+          val () = Array.modifyi (fn (i, v) => if i div n = i mod n then true else v) adj
+          val () =
+            let
+              fun loopK k =
+                if k >= n then ()
+                else
+                  (let
+                     fun loopI i =
+                       if i >= n then ()
+                       else
+                         (let
+                            fun loopJ j =
+                              if j >= n then ()
+                              else
+                                (if Array.sub (adj, i * n + k) andalso Array.sub (adj, k * n + j)
+                                 then Array.update (adj, i * n + j, true) else ();
+                                 loopJ (j + 1))
+                          in loopJ 0 end;
+                          loopI (i + 1))
+                   in loopI 0 end;
+                   loopK (k + 1))
+            in loopK 0 end
+
+          fun refConnected (a, b) = Array.sub (adj, a * n + b)
+
+          val allAgree =
+            List.all
+              (fn i =>
+                 List.all
+                   (fn j => conn uf i j = refConnected (i, j))
+                   (List.tabulate (n, fn j => j)))
+              (List.tabulate (n, fn i => i))
+        in
+          checkBool "union-find matches brute-force closure on all pairs"
+            (true, allAgree)
+        end
+
+      (* ----------------------------------------------------------------- *)
+      val () = section "generic UnionFindFn (int)"
+      val g = IntUF.empty
+      val g = IntUF.union g 10 20
+      val g = IntUF.union g 20 30
+      val () = checkBool "10 ~ 30 generic" (true, IntUF.connected g 10 30)
+      val () = checkBool "10 not ~ 40 generic" (false, IntUF.connected g 10 40)
+      val () = checkInt "generic find agrees"
+                 (1, if IntUF.find g 10 = IntUF.find g 30 then 1 else 0)
+      val () = checkInt "generic count" (1, IntUF.count g)
+      val g = IntUF.add g 40
+      val () = checkInt "generic count after add" (2, IntUF.count g)
+      val () = checkIntList "generic members" ([10,20,30], IntUF.members g 10)
+      val () = checkRaises "generic find absent raises" (fn () => IntUF.find IntUF.empty 99)
+
+      (* ----------------------------------------------------------------- *)
+      val () = section "generic UnionFindFn (string)"
+      val s = StrUF.union (StrUF.union StrUF.empty "a" "b") "b" "c"
+      val () = checkBool "a ~ c (string)" (true, StrUF.connected s "a" "c")
+      val () = checkBool "a not ~ z (string)" (false, StrUF.connected s "a" "z")
+      val () = checkStringList "string members" (["a","b","c"], StrUF.members s "a")
     in
       ()
     end

@@ -224,6 +224,92 @@ struct
       val () = checkBool "a ~ c (string)" (true, StrUF.connected s "a" "c")
       val () = checkBool "a not ~ z (string)" (false, StrUF.connected s "a" "z")
       val () = checkStringList "string members" (["a","b","c"], StrUF.members s "a")
+
+      (* ----------------------------------------------------------------- *)
+      val () = section "properties (sml-check, seed 0wx1)"
+      val seed : Check.seed = 0wx1
+      val genN = Check.choose (1, 20)
+      fun genOps n = Check.listOf (Check.tuple2 (Check.choose (0, n - 1), Check.choose (0, n - 1)))
+      (* A generated case: n elements, a sequence of union ops, and a query
+         pair (qa, qb) both in range. *)
+      val genCase =
+          Check.bind genN (fn n =>
+            Check.bind (genOps n) (fn ops =>
+              Check.bind (Check.choose (0, n - 1)) (fn qa =>
+                Check.map (fn qb => (n, ops, qa, qb)) (Check.choose (0, n - 1)))))
+      fun showOps ops =
+          "[" ^ String.concatWith ","
+                  (List.map (fn (a, b) => "(" ^ Int.toString a ^ "," ^ Int.toString b ^ ")") ops)
+          ^ "]"
+      fun showCase (n, ops, qa, qb) =
+          "n=" ^ Int.toString n ^ " ops=" ^ showOps ops
+          ^ " q=(" ^ Int.toString qa ^ "," ^ Int.toString qb ^ ")"
+      fun buildUf (n, ops) =
+          List.foldl (fn ((a, b), acc) => Unionfind.union acc a b) (Unionfind.make n) ops
+
+      (* A fresh `make n` has every element as its own representative. *)
+      val () =
+        Harness.check "prop: fresh element is its own representative"
+          (case Check.quickCheck
+                  (Check.forAll genN (fn n => "n=" ^ Int.toString n)
+                     (fn n =>
+                        let val uf = Unionfind.make n
+                        in List.all (fn i => rep uf i = i) (List.tabulate (n, fn i => i)) end)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      (* After union a b, find a = find b. *)
+      val () =
+        Harness.check "prop: after union a b, find a = find b"
+          (case Check.quickCheck
+                  (Check.forAll genCase showCase
+                     (fn (n, ops, qa, qb) =>
+                        let
+                          val uf0 = buildUf (n, ops)
+                          val uf1 = Unionfind.union uf0 qa qb
+                        in rep uf1 qa = rep uf1 qb end)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      (* find is idempotent: find (find x) = find x. *)
+      val () =
+        Harness.check "prop: find is idempotent"
+          (case Check.quickCheck
+                  (Check.forAll genCase showCase
+                     (fn (n, ops, qa, _) =>
+                        let
+                          val uf = buildUf (n, ops)
+                          val (r1, uf1) = Unionfind.find uf qa
+                          val (r2, _) = Unionfind.find uf1 r1
+                        in r1 = r2 end)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      (* connected agrees with representative equality. *)
+      val () =
+        Harness.check "prop: connected agrees with representative equality"
+          (case Check.quickCheck
+                  (Check.forAll genCase showCase
+                     (fn (n, ops, qa, qb) =>
+                        let
+                          val uf = buildUf (n, ops)
+                          val (c, uf1) = Unionfind.connected uf qa qb
+                        in c = (rep uf1 qa = rep uf1 qb) end)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      (* An element is always a member of its own componentOf listing. *)
+      val () =
+        Harness.check "prop: componentOf x always contains x"
+          (case Check.quickCheck
+                  (Check.forAll genCase showCase
+                     (fn (n, ops, qa, _) =>
+                        let
+                          val uf = buildUf (n, ops)
+                          val (comp, _) = Unionfind.componentOf uf qa
+                        in List.exists (fn i => i = qa) comp end)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
     in
       ()
     end

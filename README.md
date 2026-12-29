@@ -20,8 +20,9 @@ signature UNIONFIND =
 sig
   type t
   val make        : int -> t                 (* n singletons {0}..{n-1}; Size if n<0 *)
+  val copy        : t -> t                    (* independent snapshot *)
   val find        : t -> int -> int * t       (* representative; t threaded (compressed) *)
-  val union       : t -> int -> int -> t      (* merge a's and b's sets *)
+  val union       : t -> int -> int -> t      (* merge a's and b's sets, in place *)
   val unionD      : t -> int -> int -> bool * t  (* union; reports if a merge happened *)
   val connected   : t -> int -> int -> bool * t
   val count       : t -> int                  (* number of disjoint sets *)
@@ -58,17 +59,24 @@ functor UnionFindFn (Key : sig
 
 ### Mutation semantics
 
-`t` owns a small amount of private mutable state -- the `parent`, `rank`, and
-`size` arrays of the classic disjoint-set forest. That mutation is an internal
-optimisation only: path compression rewrites parent links during `find`, but
-never changes which sets exist. The externally observable behaviour is
-therefore purely functional and deterministic, identical across compilers.
-(`UnionFindFn`, by contrast, performs *no* mutation at all.)
+`Unionfind.t` is a **mutable handle** on the `parent`, `rank`, and `size` arrays
+of the classic disjoint-set forest. `union` and `unionD` merge sets in place, and
+the `t` that any operation returns is the very structure you passed in, threaded
+back for convenience, not a new version. An older name for it sees every later
+merge:
 
-Because `find`, `connected`, `size`, `componentOf`, and `components` may
-compress paths, they thread `t` back to the caller to make that effect explicit
-in the type, even though the value returned is the same structure. `count` and
-`length` need no threading.
+```sml
+val u0 = Unionfind.make 2
+val before = Unionfind.copy u0      (* independent snapshot *)
+val u1 = Unionfind.union u0 0 1
+val 1 = Unionfind.count u0          (* u0 and u1 are the same structure *)
+val 2 = Unionfind.count before
+```
+
+`find` and `connected` also write to the arrays (path compression), but that
+never changes which sets exist. Results are deterministic and identical across
+compilers. `UnionFindFn`, by contrast, performs no mutation at all: its values
+are persistent.
 
 ### Example
 
@@ -141,7 +149,7 @@ lib/github.com/sjqtentacles/sml-unionfind/
   unionfind.mlb    public basis
 test/
   harness.sml  shared assertion harness
-  test.sml     deterministic suite (54 checks)
+  test.sml     deterministic suite (72 checks)
   entry.sml / main.sml
 examples/
   demo.sml     grid percolation demo (ASCII)
@@ -150,13 +158,13 @@ tools/polybuild  Poly/ML build wrapper
 
 ## Tests
 
-54 deterministic checks covering initial state, transitive unions, set
+72 deterministic checks covering initial state, transitive unions, set
 counting, self-union / redundant-union no-ops, multi-component sequences with
-representative equality, full merging, edge cases (`make 0`, `make 1`); the new
+representative equality, in-place `union` and independent `copy`, full merging, edge cases (`make 0`, `make 1`); the new
 `length`/`size`, `unionD` merge reporting, `componentOf`/`components`; exception
 paths (`Size`, `Subscript`); a randomized connectivity oracle that cross-checks
 the union-find against a brute-force transitive closure on every pair; and the
-generic `UnionFindFn` over both `int` and `string` keys. Run `make all-tests`
+generic `UnionFindFn` over `int`, `string`, and case-insensitive string keys. Run `make all-tests`
 to verify identical output under both compilers.
 
 ## License

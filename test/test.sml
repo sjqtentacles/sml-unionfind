@@ -17,6 +17,14 @@ struct
                                    val compare = String.compare
                                  end)
 
+  (* Keys that compare EQUAL without being the same string. *)
+  structure CaseUF = UnionFindFn (struct
+                                    type ord_key = string
+                                    fun compare (a, b) =
+                                      String.compare (String.map Char.toLower a,
+                                                      String.map Char.toLower b)
+                                  end)
+
   (* find's representative, discarding the threaded structure. *)
   fun rep uf x = #1 (Unionfind.find uf x)
 
@@ -224,6 +232,34 @@ struct
       val () = checkBool "a ~ c (string)" (true, StrUF.connected s "a" "c")
       val () = checkBool "a not ~ z (string)" (false, StrUF.connected s "a" "z")
       val () = checkStringList "string members" (["a","b","c"], StrUF.members s "a")
+
+      (* ----------------------------------------------------------------- *)
+      val () = section "generic UnionFindFn (case-insensitive string)"
+      val c = CaseUF.union (CaseUF.union CaseUF.empty "a" "b") "A" "d"
+      val () = checkStringList "one representative however the key is spelled"
+                 (["a","a","a","a","a"], List.map (CaseUF.find c) ["a","A","b","B","d"])
+      val () = checkInt "one set" (1, CaseUF.count c)
+      val () = checkStringList "members keep their first spelling"
+                 (["a","b","d"], CaseUF.members c "D")
+      val () = checkString "find of a singleton gives the stored key"
+                 ("x", CaseUF.find (CaseUF.add CaseUF.empty "x") "X")
+
+      (* ----------------------------------------------------------------- *)
+      val () = section "t is a mutable handle; copy is a snapshot"
+      val u0 = Unionfind.union (Unionfind.make 4) 2 3
+      val snap = Unionfind.copy u0
+      val u1 = Unionfind.union u0 0 1
+      val () = checkInt "the old handle sees the union" (2, Unionfind.count u0)
+      val () = checkBool "the old handle sees the sets" (true, conn u0 0 1)
+      val () = checkInt "the copy keeps its count" (3, Unionfind.count snap)
+      val () = checkBool "the copy keeps its sets" (false, conn snap 0 1)
+      val () = checkBool "the copy has the earlier union" (true, conn snap 2 3)
+      val snap' = Unionfind.union snap 1 2
+      val () = checkInt "size in the changed copy" (3, #1 (Unionfind.size snap' 1))
+      val () = checkBool "a union on the copy does not reach the original"
+                 (false, conn u1 1 2)
+      val () = checkInt "nor does its size" (2, #1 (Unionfind.size u1 1))
+      val () = checkInt "copy of an empty structure" (0, Unionfind.length (Unionfind.copy (Unionfind.make 0)))
 
       (* ----------------------------------------------------------------- *)
       val () = section "properties (sml-check, seed 0wx1)"

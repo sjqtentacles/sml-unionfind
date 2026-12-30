@@ -4,10 +4,9 @@
 
    `t` is a record of two arrays plus a set counter. `parent` holds each
    element's parent (a root points at itself); `rank` is an upper bound on
-   each tree's height, used to keep the forest shallow. The arrays are
-   mutated in place purely as an internal optimisation -- the set partition
-   they encode is never altered by `find`, so the API behaves functionally
-   and deterministically regardless of compiler. *)
+   each tree's height, used to keep the forest shallow. `union` changes the
+   arrays and the counter in place and returns the same record, so `t` is a
+   mutable handle; `find` only shortens paths and never alters the partition. *)
 
 structure Unionfind :> UNIONFIND =
 struct
@@ -20,6 +19,11 @@ struct
            rank   = Array.array (n, 0),
            size   = Array.array (n, 1),
            count  = ref n }
+
+  fun copy ({ parent, rank, size, count } : t) : t =
+    let fun dup a = Array.tabulate (Array.length a, fn i => Array.sub (a, i))
+    in { parent = dup parent, rank = dup rank,
+         size = dup size, count = ref (!count) } end
 
   (* Follow parent links to the root of x's tree. *)
   fun root (parent, x) =
@@ -162,10 +166,12 @@ struct
       SOME _ => uf
     | NONE => { parent = parent @ [(x, x)], size = size @ [(x, 1)] }
 
+  (* A root is stored as its own parent, so answer with the stored key p, not
+     with x: Key.compare may equate keys that are spelled differently. *)
   fun rootOf parent x =
     case assoc (x, parent) of
       NONE => raise Subscript
-    | SOME p => if eq (p, x) then x else rootOf parent p
+    | SOME p => if eq (p, x) then p else rootOf parent p
 
   fun find ({ parent, ... } : t) x = rootOf parent x
 
